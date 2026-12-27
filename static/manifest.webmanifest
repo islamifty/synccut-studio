@@ -1,0 +1,9 @@
+{
+  "name": "SyncCut Studio",
+  "short_name": "SyncCut",
+  "description": "Browser-based AI video editor with multi-track timeline and watermark-free 1080p export.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0d10",
+  "theme_color": "#0f766e"
+}

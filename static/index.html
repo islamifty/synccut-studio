@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SyncCut Studio — Browser AI video editor</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <meta name="theme-color" content="#0f766e" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="studio-shell">
+    <!-- TOP BAR -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-badge">SC</span>
+        <div>
+          <div class="brand-title">SyncCut Studio</div>
+          <div class="brand-sub">Local 1080p editor, zero watermark</div>
+        </div>
+      </div>
+
+      <div class="aspect-group" role="group" aria-label="Canvas aspect ratio">
+        <button type="button" class="pill active" data-aspect="9:16">9:16 Reels</button>
+        <button type="button" class="pill" data-aspect="16:9">16:9 YouTube</button>
+        <button type="button" class="pill" data-aspect="1:1">1:1 Square</button>
+      </div>
+
+      <div class="topbar-actions">
+        <button type="button" id="btn-sample" class="btn btn-ghost">Load sample</button>
+        <button type="button" id="btn-proxy" class="btn btn-outline">AI Proxy</button>
+        <button type="button" id="btn-export-xml" class="btn btn-outline">Export XML</button>
+        <button type="button" id="btn-export-1080" class="btn btn-primary">Export 1080p</button>
+      </div>
+    </header>
+
+    <!-- WORKSPACE BODY -->
+    <div class="workspace">
+      <!-- LEFT BIN -->
+      <aside class="panel left-panel">
+        <div class="panel-title">Media &amp; presets</div>
+
+        <label class="dropzone" for="media-input">
+          <input id="media-input" type="file" accept="video/*,audio/*,image/*" multiple hidden />
+          <strong>Import local media</strong>
+          <span>Files stay on your PC. Zero upload wait.</span>
+        </label>
+
+        <div class="section-label">Media bin</div>
+        <div id="media-list" class="media-list">
+          <div class="empty-hint">Drop a video or click Load sample to start.</div>
+        </div>
+
+        <div class="section-label">Quick style presets</div>
+        <div class="preset-grid">
+          <button type="button" class="preset-btn" data-preset="hormozi">Bold Yellow Captions</button>
+          <button type="button" class="preset-btn" data-preset="minimal">Clean White Minimal</button>
+          <button type="button" class="preset-btn" data-preset="zoom">1.15x Retention Zoom</button>
+          <button type="button" class="preset-btn" data-preset="broll">Add B-Roll Marker</button>
+        </div>
+      </aside>
+
+      <!-- CENTER VIEWPORT -->
+      <section class="stage-area">
+        <div class="canvas-wrap">
+          <canvas id="preview-canvas" width="540" height="960"></canvas>
+          <div id="render-overlay" class="render-overlay hidden">
+            <div class="render-box">
+              <strong id="render-status-text">Rendering 1080p on your PC...</strong>
+              <div class="progress-track"><div id="render-progress-bar" class="progress-fill"></div></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="transport-bar">
+          <div class="row-gap">
+            <button type="button" id="btn-play" class="btn btn-primary">Play</button>
+            <button type="button" id="btn-split" class="btn btn-outline">Split (S)</button>
+            <button type="button" id="btn-delete-clip" class="btn btn-outline">Delete</button>
+          </div>
+          <div id="timecode-display" class="timecode">00:00.0 / 00:12.0</div>
+          <div class="row-gap">
+            <button type="button" id="btn-add-caption" class="btn btn-outline">+ Caption</button>
+            <button type="button" id="btn-undo" class="btn btn-ghost">Undo</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT PANEL: AI CHAT + INSPECTOR -->
+      <aside class="panel right-panel">
+        <div class="right-tabs">
+          <button type="button" class="rtab active" data-rtab="chat">AI Assistant</button>
+          <button type="button" class="rtab" data-rtab="inspector">Inspector</button>
+        </div>
+
+        <div id="rtab-chat" class="rtab-body active">
+          <div id="chat-log" class="chat-log">
+            <div class="msg bot">
+              Ready. Tell me how to edit your timeline, or click a quick command below.
+            </div>
+          </div>
+
+          <div class="quick-chips">
+            <button type="button" class="chip" data-cmd="Make captions yellow and bold">Yellow bold captions</button>
+            <button type="button" class="chip" data-cmd="Add a 1.15x zoom at 2s for 2.5s">Add zoom at 2s</button>
+            <button type="button" class="chip" data-cmd="Split video at 5s">Split at 5s</button>
+            <button type="button" class="chip" data-cmd="Switch to 16:9 YouTube">16:9 YouTube</button>
+          </div>
+
+          <form id="chat-form" class="chat-form">
+            <input id="chat-input" type="text" placeholder="Type edit command..." autocomplete="off" />
+            <button type="submit" class="btn btn-primary">Run</button>
+          </form>
+        </div>
+
+        <div id="rtab-inspector" class="rtab-body">
+          <div id="inspector-empty" class="empty-hint">Select any clip or caption on the timeline to edit its properties.</div>
+          <div id="inspector-form" class="inspector-form hidden">
+            <div class="field">
+              <label for="insp-label">Label / Caption text</label>
+              <input id="insp-label" type="text" />
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label for="insp-start">Start (sec)</label>
+                <input id="insp-start" type="number" step="0.1" min="0" />
+              </div>
+              <div class="field">
+                <label for="insp-duration">Duration (sec)</label>
+                <input id="insp-duration" type="number" step="0.1" min="0.2" />
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label for="insp-scale">Zoom scale</label>
+                <input id="insp-scale" type="number" step="0.05" min="1" max="2.5" />
+              </div>
+              <div class="field">
+                <label for="insp-color">Accent / Text color</label>
+                <input id="insp-color" type="color" value="#facc15" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- BOTTOM MULTI-TRACK TIMELINE -->
+    <footer class="timeline-dock">
+      <div class="timeline-header">
+        <span class="mono-xs">Multi-track timeline (Click ruler to scrub)</span>
+        <span id="status-msg" class="mono-xs accent-text">Local engine ready (1080p, no watermark)</span>
+      </div>
+      <div id="timeline-scroll" class="timeline-scroll">
+        <div id="time-ruler" class="time-ruler"></div>
+        <div id="playhead" class="playhead"></div>
+        <div class="track-row">
+          <div class="track-label">V1 Video</div>
+          <div id="track-video" class="track-lane"></div>
+        </div>
+        <div class="track-row">
+          <div class="track-label">V2 B-Roll</div>
+          <div id="track-broll" class="track-lane"></div>
+        </div>
+        <div class="track-row">
+          <div class="track-label">T1 Captions</div>
+          <div id="track-captions" class="track-lane"></div>
+        </div>
+        <div class="track-row">
+          <div class="track-label">A1 Audio</div>
+          <div id="track-audio" class="track-lane"></div>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <!-- AI PROXY MODAL -->
+  <div id="proxy-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>AI Proxy &amp; Key</h3>
+        <button type="button" id="btn-close-proxy" class="btn btn-ghost">Close</button>
+      </div>
+      <p class="muted-sm">Connect any OpenAI-compatible AI Proxy server. Settings stay in this browser.</p>
+      <div class="field">
+        <label for="cfg-proxy-url">AI Proxy Base URL</label>
+        <input id="cfg-proxy-url" type="url" placeholder="https://your-proxy.example.com/v1" />
+      </div>
+      <div class="field">
+        <label for="cfg-proxy-key">API Key</label>
+        <input id="cfg-proxy-key" type="password" placeholder="sk-..." />
+      </div>
+      <div class="field">
+        <label for="cfg-proxy-model">Model</label>
+        <input id="cfg-proxy-model" type="text" value="gpt-4o-mini" placeholder="gpt-4o-mini or gemini-2.5-flash" />
+      </div>
+      <div class="row-gap">
+        <button type="button" id="btn-save-proxy" class="btn btn-primary">Save settings</button>
+        <button type="button" id="btn-clear-proxy" class="btn btn-outline">Clear</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
