@@ -41,6 +41,13 @@ Allowed action types in "actions":
 5. {"type": "split_at", "time": 5.0}
 6. {"type": "set_speed", "speed": 1.15}
 7. {"type": "add_broll_card", "start": 4.0, "duration": 3.0, "label": "B-Roll: Product close-up"}
+8. {"type": "remove_blur_shake"}
+9. {"type": "remove_silence"}
+10. {"type": "set_animation", "animation": "none" | "pulse-zoom" | "shake" | "slide-up" | "ken-burns", "track": "video" | "caption"}
+11. {"type": "set_filter", "filter": "none" | "cinematic" | "bw" | "warm" | "vivid"}
+12. {"type": "set_volume", "track": "video" | "audio", "volume": 0.8}
+13. {"type": "trim_clip", "id": "clip_id", "start": 0.0, "duration": 3.0}
+14. {"type": "delete_clip", "id": "clip_id"}
 
 Return valid JSON only:
 {
@@ -52,6 +59,7 @@ Return valid JSON only:
 class AiCommandRequest(BaseModel):
     prompt: str = Field(..., min_length=1)
     timeline_summary: dict[str, Any] = Field(default_factory=dict)
+    frames: list[str] = Field(default_factory=list)
     proxy_url: str | None = None
     api_key: str | None = None
     model: str | None = None
@@ -140,6 +148,13 @@ async def ai_edit_command(req: AiCommandRequest) -> dict[str, Any]:
         f"Current timeline state:\n{json.dumps(req.timeline_summary)}\n\n"
         f"User instruction: {req.prompt}"
     )
+    if req.frames:
+        user_content: Any = [{"type": "text", "text": user_msg}] + [
+            {"type": "image_url", "image_url": {"url": f}} for f in req.frames[:3]
+        ]
+    else:
+        user_content = user_msg
+
     payload = {
         "model": model,
         "stream": False,
@@ -147,14 +162,27 @@ async def ai_edit_command(req: AiCommandRequest) -> dict[str, Any]:
         "temperature": 0.2,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": user_msg},
+            {"role": "user", "content": user_content},
         ],
     }
 
     async with httpx.AsyncClient(timeout=40.0) as client:
         resp = await client.post(endpoint, headers=headers, json=payload)
+        if resp.status_code == 400 and req.frames:
+            text_only_payload = {
+                **payload,
+                "messages": [
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": user_msg},
+                ],
+            }
+            resp = await client.post(endpoint, headers=headers, json=text_only_payload)
         if resp.status_code == 400 and "response_format" in payload:
             fallback_payload = {k: v for k, v in payload.items() if k != "response_format"}
+            fallback_payload["messages"] = [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": user_msg},
+            ]
             resp = await client.post(endpoint, headers=headers, json=fallback_payload)
         if resp.status_code >= 400:
             raise HTTPException(

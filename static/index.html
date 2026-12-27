@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=2" />
+  <link rel="stylesheet" href="/static/styles.css?v=3" />
 </head>
 <body>
   <div class="studio-shell">
@@ -62,6 +62,15 @@
           <button type="button" class="preset-btn" data-preset="zoom">1.15x Retention Zoom</button>
           <button type="button" class="preset-btn" data-preset="broll">Add B-Roll Marker</button>
         </div>
+
+        <div class="section-label">Footage &amp; Audio AI</div>
+        <div class="preset-grid">
+          <button type="button" id="btn-analyze-footage" class="preset-btn">Analyze Blur &amp; Shake</button>
+          <button type="button" id="btn-clean-blur-shake" class="preset-btn">Remove Blur &amp; Shake</button>
+          <button type="button" id="btn-clean-silence" class="preset-btn">Remove Silence</button>
+          <button type="button" id="btn-anim-shake" class="preset-btn">Add Shake / Pulse</button>
+        </div>
+        <div id="analysis-summary" class="empty-hint">Import video/audio to inspect blur, shake &amp; waveform.</div>
       </aside>
 
       <!-- CENTER VIEWPORT -->
@@ -156,6 +165,32 @@
                 <input id="insp-color" type="color" value="#facc15" />
               </div>
             </div>
+            <div class="grid-2">
+              <div class="field">
+                <label for="insp-anim">Animation</label>
+                <select id="insp-anim">
+                  <option value="none">None</option>
+                  <option value="pulse-zoom">Pulse Zoom</option>
+                  <option value="shake">Camera Shake</option>
+                  <option value="ken-burns">Ken Burns Pan</option>
+                  <option value="slide-up">Slide Up</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="insp-filter">Color Filter</label>
+                <select id="insp-filter">
+                  <option value="none">None</option>
+                  <option value="cinematic">Cinematic</option>
+                  <option value="vivid">Vivid</option>
+                  <option value="warm">Warm</option>
+                  <option value="bw">B&amp;W</option>
+                </select>
+              </div>
+            </div>
+            <div class="field">
+              <label for="insp-volume">Audio / Music Volume (0 - 1.5)</label>
+              <input id="insp-volume" type="number" step="0.1" min="0" max="1.5" value="1" />
+            </div>
           </div>
         </div>
       </aside>
@@ -239,6 +274,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=2"></script>
+  <script src="/static/app.js?v=3"></script>
 </body>
 </html>

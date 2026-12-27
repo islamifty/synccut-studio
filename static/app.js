@@ -14,8 +14,8 @@ const state = {
   lastTick: 0,
   selectedId: null,
   history: [],
-  mediaPool: [], // { id, name, type, url, element, duration }
-  clips: [], // { id, track: 'video'|'broll'|'caption'|'audio', start, duration, label, mediaId?, scale, color, fontSize, sourceOffset }
+  mediaPool: [], // { id, name, type, url, element, duration, peaks?, silentSegments?, blurrySegments?, shakySegments?, sampleFrames? }
+  clips: [], // { id, track: 'video'|'broll'|'caption'|'audio', start, duration, label, mediaId?, scale, color, fontSize, sourceOffset, anim?, filter?, volume? }
 };
 
 const $ = (id) => document.getElementById(id);
@@ -93,18 +93,22 @@ function loadLocalFile(file) {
     vid.preload = 'auto';
     vid.onloadedmetadata = () => {
       const dur = Math.max(1, Math.min(vid.duration || 10, 180));
-      state.mediaPool.push({ id, name: file.name, type: 'video', url, element: vid, duration: dur });
+      const mediaItem = { id, name: file.name, type: 'video', url, element: vid, duration: dur, peaks: [], silentSegments: [], blurrySegments: [], shakySegments: [], sampleFrames: [] };
+      state.mediaPool.push(mediaItem);
       addClipFromMedia(id, 'video', dur, file.name);
       renderMediaBin();
+      decodeAudioWaveform(file, mediaItem);
     };
   } else if (isAudio) {
     const aud = document.createElement('audio');
     aud.src = url;
     aud.onloadedmetadata = () => {
       const dur = Math.max(1, Math.min(aud.duration || 10, 180));
-      state.mediaPool.push({ id, name: file.name, type: 'audio', url, element: aud, duration: dur });
+      const mediaItem = { id, name: file.name, type: 'audio', url, element: aud, duration: dur, peaks: [], silentSegments: [] };
+      state.mediaPool.push(mediaItem);
       addClipFromMedia(id, 'audio', dur, file.name);
       renderMediaBin();
+      decodeAudioWaveform(file, mediaItem);
     };
   } else if (isImage) {
     const img = new Image();
@@ -132,10 +136,53 @@ function addClipFromMedia(mediaId, track, duration, label) {
     color: '#facc15',
     fontSize: 48,
     sourceOffset: 0,
+    anim: 'none',
+    filter: 'none',
+    volume: 1,
   });
   recomputeDuration();
   renderTimeline();
   drawFrame();
+}
+
+async function decodeAudioWaveform(file, mediaItem) {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctxAudio = new AudioCtx();
+    const buf = await file.arrayBuffer();
+    const decoded = await ctxAudio.decodeAudioData(buf);
+    const channel = decoded.getChannelData(0);
+    const bins = Math.min(120, Math.max(24, Math.round(mediaItem.duration * 4)));
+    const blockSize = Math.max(1, Math.floor(channel.length / bins));
+    const peaks = [];
+    const silent = [];
+    const secPerBin = mediaItem.duration / bins;
+    let silStart = null;
+    for (let i = 0; i < bins; i += 1) {
+      let maxVal = 0;
+      const offset = i * blockSize;
+      for (let j = 0; j < blockSize && offset + j < channel.length; j += 16) {
+        const v = Math.abs(channel[offset + j]);
+        if (v > maxVal) maxVal = v;
+      }
+      peaks.push(Math.min(1, maxVal));
+      if (maxVal < 0.03) {
+        if (silStart === null) silStart = i * secPerBin;
+      } else if (silStart !== null) {
+        if (i * secPerBin - silStart >= 0.6) silent.push({ start: silStart, end: i * secPerBin });
+        silStart = null;
+      }
+    }
+    if (silStart !== null && mediaItem.duration - silStart >= 0.6) {
+      silent.push({ start: silStart, end: mediaItem.duration });
+    }
+    mediaItem.peaks = peaks;
+    mediaItem.silentSegments = silent;
+    await ctxAudio.close().catch(() => {});
+    renderTimeline();
+    $('analysis-summary').textContent = `Audio decoded: ${silent.length} silent gap(s) found.`;
+  } catch {}
 }
 
 function renderMediaBin() {
@@ -160,6 +207,34 @@ function recomputeDuration() {
   state.totalDuration = Math.ceil(maxEnd);
 }
 
+function getFilterCss(filterName) {
+  if (filterName === 'cinematic') return 'contrast(1.12) saturate(1.15) brightness(0.96)';
+  if (filterName === 'vivid') return 'saturate(1.38) contrast(1.08)';
+  if (filterName === 'warm') return 'sepia(0.22) saturate(1.2) brightness(1.02)';
+  if (filterName === 'bw') return 'grayscale(1) contrast(1.15)';
+  return 'none';
+}
+
+function getAnimTransform(clip, localT) {
+  let scale = clip.scale || 1;
+  let tx = 0;
+  let ty = 0;
+  if (clip.anim === 'pulse-zoom') {
+    scale *= 1 + 0.08 * Math.sin(localT * 3.5);
+  } else if (clip.anim === 'shake') {
+    tx = Math.sin(localT * 34) * 10;
+    ty = Math.cos(localT * 29) * 8;
+    scale *= 1.04;
+  } else if (clip.anim === 'ken-burns') {
+    const progress = Math.min(1, localT / Math.max(0.5, clip.duration));
+    scale *= 1 + 0.14 * progress;
+  } else if (clip.anim === 'slide-up') {
+    const ease = Math.min(1, localT / 0.45);
+    ty = (1 - ease) * 60;
+  }
+  return { scale, tx, ty };
+}
+
 // --- CANVAS RENDERING ---
 function drawFrame(targetCtx = ctx, targetW = canvas.width, targetH = canvas.height) {
   const t = state.currentTime;
@@ -170,15 +245,20 @@ function drawFrame(targetCtx = ctx, targetW = canvas.width, targetH = canvas.hei
   const vClip = state.clips.find((c) => c.track === 'video' && t >= c.start && t < c.start + c.duration);
   if (vClip) {
     const media = state.mediaPool.find((m) => m.id === vClip.mediaId);
-    const scale = vClip.scale || 1;
+    const localT = t - vClip.start;
+    const { scale, tx, ty } = getAnimTransform(vClip, localT);
+    targetCtx.save();
+    targetCtx.filter = getFilterCss(vClip.filter);
+    targetCtx.translate(tx, ty);
     if (media && media.element && media.element.readyState >= 2) {
       const vid = media.element;
-      const desiredTime = vClip.sourceOffset + (t - vClip.start);
+      const desiredTime = vClip.sourceOffset + localT;
       const drift = Math.abs(vid.currentTime - desiredTime);
       if ((!state.playing && drift > 0.08) || drift > 0.45) {
         vid.currentTime = desiredTime;
       }
       vid.muted = state.muted;
+      vid.volume = Math.min(1, Math.max(0, vClip.volume ?? 1));
       vid.playbackRate = state.playbackRate || 1;
       drawCoverImage(targetCtx, vid, targetW, targetH, scale);
     } else {
@@ -187,7 +267,6 @@ function drawFrame(targetCtx = ctx, targetW = canvas.width, targetH = canvas.hei
       grad.addColorStop(0, '#0f172a');
       grad.addColorStop(1, '#115e59');
       targetCtx.fillStyle = grad;
-      targetCtx.save();
       targetCtx.translate(targetW / 2, targetH / 2);
       targetCtx.scale(scale, scale);
       targetCtx.fillRect(-targetW / 2, -targetH / 2, targetW, targetH);
@@ -199,7 +278,23 @@ function drawFrame(targetCtx = ctx, targetW = canvas.width, targetH = canvas.hei
       targetCtx.font = `600 ${Math.round(targetW * 0.042)}px Inter, sans-serif`;
       targetCtx.textAlign = 'center';
       targetCtx.fillText(vClip.label, 0, 0);
-      targetCtx.restore();
+    }
+    targetCtx.restore();
+  }
+
+  // Sync active audio / music clip volume & position
+  const aClip = state.clips.find((c) => c.track === 'audio' && t >= c.start && t < c.start + c.duration);
+  if (aClip) {
+    const aMedia = state.mediaPool.find((m) => m.id === aClip.mediaId);
+    if (aMedia && aMedia.element) {
+      const aud = aMedia.element;
+      const desiredAudioT = (aClip.sourceOffset || 0) + (t - aClip.start);
+      if ((!state.playing && Math.abs(aud.currentTime - desiredAudioT) > 0.1) || Math.abs(aud.currentTime - desiredAudioT) > 0.45) {
+        aud.currentTime = desiredAudioT;
+      }
+      aud.muted = state.muted;
+      aud.volume = Math.min(1, Math.max(0, aClip.volume ?? 0.8));
+      aud.playbackRate = state.playbackRate || 1;
     }
   }
 
@@ -322,6 +417,19 @@ function updatePlayhead() {
 }
 
 // --- TIMELINE RENDER ---
+function buildWaveformSvg(peaks) {
+  if (!peaks || peaks.length === 0) return '';
+  const step = 100 / peaks.length;
+  const bars = peaks
+    .map((p, i) => {
+      const h = Math.max(8, Math.round(p * 90));
+      const y = Math.round((100 - h) / 2);
+      return `<rect x="${(i * step).toFixed(1)}%" y="${y}%" width="${Math.max(0.8, step * 0.7).toFixed(1)}%" height="${h}%" fill="#ffffff"/>`;
+    })
+    .join('');
+  return `<svg class="clip-wave" viewBox="0 0 100 100" preserveAspectRatio="none">${bars}</svg>`;
+}
+
 function renderTimeline() {
   const widthPx = Math.max(800, state.totalDuration * PX_PER_SEC + 120);
   const ruler = $('time-ruler');
@@ -344,14 +452,16 @@ function renderTimeline() {
     laneEl.style.width = `${widthPx}px`;
     const items = state.clips.filter((c) => c.track === trackName);
     laneEl.innerHTML = items
-      .map(
-        (c) => `
+      .map((c) => {
+        const media = state.mediaPool.find((m) => m.id === c.mediaId);
+        const wave = media && media.peaks ? buildWaveformSvg(media.peaks) : '';
+        return `
         <div
           class="clip-block clip-${trackName} ${state.selectedId === c.id ? 'selected' : ''}"
           style="left:${c.start * PX_PER_SEC}px; width:${Math.max(18, c.duration * PX_PER_SEC)}px"
           data-clip-id="${c.id}"
-        >${c.label}</div>`
-      )
+        >${wave}<span class="clip-title">${c.label}</span></div>`;
+      })
       .join('');
   });
 
@@ -427,9 +537,12 @@ function renderInspector() {
   $('insp-duration').value = clip.duration.toFixed(1);
   $('insp-scale').value = clip.scale || 1;
   $('insp-color').value = clip.color || '#facc15';
+  $('insp-anim').value = clip.anim || 'none';
+  $('insp-filter').value = clip.filter || 'none';
+  $('insp-volume').value = clip.volume ?? 1;
 }
 
-['insp-label', 'insp-start', 'insp-duration', 'insp-scale', 'insp-color'].forEach((id) => {
+['insp-label', 'insp-start', 'insp-duration', 'insp-scale', 'insp-color', 'insp-anim', 'insp-filter', 'insp-volume'].forEach((id) => {
   $(id).addEventListener('input', () => {
     const clip = state.clips.find((c) => c.id === state.selectedId);
     if (!clip) return;
@@ -438,6 +551,9 @@ function renderInspector() {
     clip.duration = Math.max(0.2, parseFloat($('insp-duration').value) || 1);
     clip.scale = Math.max(1, parseFloat($('insp-scale').value) || 1);
     clip.color = $('insp-color').value;
+    clip.anim = $('insp-anim').value;
+    clip.filter = $('insp-filter').value;
+    clip.volume = Math.max(0, Math.min(1.5, parseFloat($('insp-volume').value) || 0));
     recomputeDuration();
     renderTimeline();
     drawFrame();
@@ -560,6 +676,188 @@ function appendChat(text, who) {
   $('chat-log').scrollTop = $('chat-log').scrollHeight;
 }
 
+// --- FOOTAGE BLUR & SHAKE ANALYZER + AI VISION ---
+async function analyzeVideoFootage() {
+  const videoMedia = state.mediaPool.find((m) => m.type === 'video' && m.element);
+  if (!videoMedia) {
+    $('analysis-summary').textContent = 'Import a video file first to analyze blur & shake.';
+    return null;
+  }
+  const vid = videoMedia.element;
+  const wasPlaying = state.playing;
+  if (wasPlaying) togglePlay();
+
+  const w = 160;
+  const h = 90;
+  const scanCanvas = document.createElement('canvas');
+  scanCanvas.width = w;
+  scanCanvas.height = h;
+  const sCtx = scanCanvas.getContext('2d', { willReadFrequently: true });
+
+  const visionCanvas = document.createElement('canvas');
+  visionCanvas.width = 320;
+  visionCanvas.height = 180;
+  const vCtx = visionCanvas.getContext('2d');
+
+  const step = 0.5;
+  const dur = videoMedia.duration;
+  const prevTime = vid.currentTime;
+  const scores = [];
+  const sampleFrames = [];
+  let prevGray = null;
+
+  $('analysis-summary').textContent = 'Scanning video frames for blur & shake...';
+  for (let t = 0; t < dur; t += step) {
+    vid.currentTime = t;
+    await new Promise((r) => {
+      const done = () => { vid.removeEventListener('seeked', done); r(); };
+      vid.addEventListener('seeked', done);
+      setTimeout(done, 250);
+    });
+    sCtx.drawImage(vid, 0, 0, w, h);
+    const imgData = sCtx.getImageData(0, 0, w, h).data;
+    const gray = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i += 1) {
+      const idx = i * 4;
+      gray[i] = 0.299 * imgData[idx] + 0.587 * imgData[idx + 1] + 0.114 * imgData[idx + 2];
+    }
+
+    // Edge sharpness (horizontal + vertical gradient)
+    let edgeSum = 0;
+    for (let y = 1; y < h - 1; y += 2) {
+      for (let x = 1; x < w - 1; x += 2) {
+        const p = y * w + x;
+        edgeSum += Math.abs(gray[p + 1] - gray[p - 1]) + Math.abs(gray[p + w] - gray[p - w]);
+      }
+    }
+    const sharpness = edgeSum / ((w * h) / 4);
+
+    // Motion / shake diff
+    let motion = 0;
+    if (prevGray) {
+      let diffSum = 0;
+      for (let i = 0; i < gray.length; i += 4) {
+        diffSum += Math.abs(gray[i] - prevGray[i]);
+      }
+      motion = diffSum / (gray.length / 4);
+    }
+    prevGray = gray;
+    scores.push({ t, sharpness, motion });
+
+    if (sampleFrames.length < 3 && (t === 0 || Math.abs(t - dur * 0.4) < step || Math.abs(t - dur * 0.8) < step)) {
+      vCtx.drawImage(vid, 0, 0, 320, 180);
+      sampleFrames.push(visionCanvas.toDataURL('image/jpeg', 0.65));
+    }
+  }
+
+  vid.currentTime = prevTime;
+  const avgSharp = scores.reduce((a, b) => a + b.sharpness, 0) / Math.max(1, scores.length);
+  const blurrySegments = [];
+  const shakySegments = [];
+  scores.forEach((s) => {
+    if (s.sharpness < avgSharp * 0.55) blurrySegments.push({ start: s.t, end: Math.min(dur, s.t + step) });
+    if (s.motion > 28) shakySegments.push({ start: s.t, end: Math.min(dur, s.t + step) });
+  });
+
+  videoMedia.blurrySegments = blurrySegments;
+  videoMedia.shakySegments = shakySegments;
+  videoMedia.sampleFrames = sampleFrames;
+
+  const summary = `Found ${blurrySegments.length} blurry & ${shakySegments.length} shaky segment(s), ${videoMedia.silentSegments?.length || 0} silent gap(s).`;
+  $('analysis-summary').textContent = summary;
+  $('status-msg').textContent = summary;
+  drawFrame();
+  return { blurrySegments, shakySegments, sampleFrames };
+}
+
+function removeSegmentsFromTrack(badSegments) {
+  if (!badSegments || badSegments.length === 0) return 0;
+  pushHistory();
+  const sorted = [...badSegments].sort((a, b) => a.start - b.start);
+  const merged = [];
+  sorted.forEach((seg) => {
+    const last = merged[merged.length - 1];
+    if (last && seg.start <= last.end + 0.1) last.end = Math.max(last.end, seg.end);
+    else merged.push({ ...seg });
+  });
+
+  const nextClips = [];
+  let removedCount = 0;
+  state.clips.forEach((clip) => {
+    if (clip.track !== 'video') {
+      nextClips.push(clip);
+      return;
+    }
+    let cursor = clip.start;
+    const clipEnd = clip.start + clip.duration;
+    merged.forEach((bad) => {
+      if (bad.end <= cursor || bad.start >= clipEnd) return;
+      if (bad.start > cursor + 0.2) {
+        const segDur = bad.start - cursor;
+        nextClips.push({
+          ...clip,
+          id: `c_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          start: cursor,
+          duration: segDur,
+          sourceOffset: (clip.sourceOffset || 0) + (cursor - clip.start),
+        });
+      }
+      removedCount += 1;
+      cursor = Math.max(cursor, bad.end);
+    });
+    if (cursor < clipEnd - 0.2) {
+      nextClips.push({
+        ...clip,
+        id: `c_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        start: cursor,
+        duration: clipEnd - cursor,
+        sourceOffset: (clip.sourceOffset || 0) + (cursor - clip.start),
+      });
+    }
+  });
+
+  // Ripple-compact video track so there are no empty gaps
+  let videoCursor = 0;
+  nextClips
+    .filter((c) => c.track === 'video')
+    .sort((a, b) => a.start - b.start)
+    .forEach((vc) => {
+      vc.start = Math.round(videoCursor * 10) / 10;
+      videoCursor += vc.duration;
+    });
+
+  state.clips = nextClips;
+  recomputeDuration();
+  renderTimeline();
+  drawFrame();
+  return removedCount;
+}
+
+$('btn-analyze-footage').addEventListener('click', analyzeVideoFootage);
+$('btn-clean-blur-shake').addEventListener('click', async () => {
+  let vm = state.mediaPool.find((m) => m.type === 'video');
+  if (!vm) { $('analysis-summary').textContent = 'Import a video first.'; return; }
+  if (!vm.blurrySegments?.length && !vm.shakySegments?.length) await analyzeVideoFootage();
+  const bad = [...(vm.blurrySegments || []), ...(vm.shakySegments || [])];
+  const n = removeSegmentsFromTrack(bad);
+  $('analysis-summary').textContent = n > 0 ? `Removed ${n} blurry/shaky segment(s).` : 'No severe blur or shake found.';
+});
+$('btn-clean-silence').addEventListener('click', () => {
+  const vm = state.mediaPool.find((m) => m.type === 'video');
+  if (!vm) { $('analysis-summary').textContent = 'Import a video first.'; return; }
+  const n = removeSegmentsFromTrack(vm.silentSegments || []);
+  $('analysis-summary').textContent = n > 0 ? `Removed ${n} silent gap(s).` : 'No silent gaps > 0.6s found.';
+});
+$('btn-anim-shake').addEventListener('click', () => {
+  pushHistory();
+  state.clips.forEach((c) => {
+    if (c.track === 'video') c.anim = c.anim === 'shake' ? 'pulse-zoom' : 'shake';
+  });
+  renderTimeline();
+  drawFrame();
+  $('status-msg').textContent = 'Toggled Shake / Pulse Zoom animation on video.';
+});
+
 function applyAiActions(actions) {
   if (!Array.isArray(actions) || actions.length === 0) return;
   pushHistory();
@@ -593,6 +891,35 @@ function applyAiActions(actions) {
       splitAtTime(Number(act.time) || state.currentTime);
     } else if (act.type === 'set_speed') {
       state.playbackRate = Math.max(0.25, Math.min(3, Number(act.speed) || 1));
+    } else if (act.type === 'set_animation') {
+      const targetTrack = act.track || 'video';
+      state.clips.forEach((c) => {
+        if (c.track === targetTrack) c.anim = act.animation || 'pulse-zoom';
+      });
+    } else if (act.type === 'set_filter') {
+      state.clips.forEach((c) => {
+        if (c.track === 'video') c.filter = act.filter || 'cinematic';
+      });
+    } else if (act.type === 'set_volume') {
+      const targetTrack = act.track || 'audio';
+      const vol = Math.max(0, Math.min(1.5, Number(act.volume) ?? 0.8));
+      state.clips.forEach((c) => {
+        if (c.track === targetTrack) c.volume = vol;
+      });
+    } else if (act.type === 'trim_clip' && act.id) {
+      const cl = state.clips.find((c) => c.id === act.id);
+      if (cl) {
+        if (act.start !== undefined) cl.start = Math.max(0, Number(act.start));
+        if (act.duration !== undefined) cl.duration = Math.max(0.2, Number(act.duration));
+      }
+    } else if (act.type === 'delete_clip' && act.id) {
+      state.clips = state.clips.filter((c) => c.id !== act.id);
+    } else if (act.type === 'remove_blur_shake') {
+      const vm = state.mediaPool.find((m) => m.type === 'video');
+      if (vm) removeSegmentsFromTrack([...(vm.blurrySegments || []), ...(vm.shakySegments || [])]);
+    } else if (act.type === 'remove_silence') {
+      const vm = state.mediaPool.find((m) => m.type === 'video');
+      if (vm) removeSegmentsFromTrack(vm.silentSegments || []);
     } else if (act.type === 'add_broll_card') {
       state.clips.push({
         id: `c_${Date.now()}_${Math.random()}`,
@@ -649,6 +976,34 @@ function tryLocalCommand(prompt) {
     applyAiActions([{ type: 'style_captions', color: '#ffffff', fontSize: 44, uppercase: false }]);
     return 'Updated captions to clean white.';
   }
+  if (lower.includes('blur') || lower.includes('shake') && (lower.includes('remove') || lower.includes('bad') || lower.includes('cut'))) {
+    const vm = state.mediaPool.find((m) => m.type === 'video');
+    if (!vm) return 'Import a video first to detect blur & shake.';
+    const bad = [...(vm.blurrySegments || []), ...(vm.shakySegments || [])];
+    if (bad.length === 0) return 'Click "Analyze Blur & Shake" first to scan your video.';
+    const n = removeSegmentsFromTrack(bad);
+    return `Removed ${n} blurry/shaky segment(s).`;
+  }
+  if (lower.includes('silence') && (lower.includes('remove') || lower.includes('cut'))) {
+    const vm = state.mediaPool.find((m) => m.type === 'video');
+    if (!vm) return 'Import a video first.';
+    const n = removeSegmentsFromTrack(vm.silentSegments || []);
+    return `Removed ${n} silent gap(s).`;
+  }
+  if (lower.includes('shake') && (lower.includes('add') || lower.includes('anim'))) {
+    applyAiActions([{ type: 'set_animation', animation: 'shake', track: 'video' }]);
+    return 'Added Camera Shake animation to video.';
+  }
+  if (lower.includes('pulse') || lower.includes('ken burns')) {
+    const anim = lower.includes('ken burns') ? 'ken-burns' : 'pulse-zoom';
+    applyAiActions([{ type: 'set_animation', animation: anim, track: 'video' }]);
+    return `Applied ${anim} animation.`;
+  }
+  if (lower.includes('cinematic') || lower.includes('black and white') || lower.includes('vivid') || lower.includes('warm')) {
+    const f = lower.includes('black and white') ? 'bw' : lower.includes('vivid') ? 'vivid' : lower.includes('warm') ? 'warm' : 'cinematic';
+    applyAiActions([{ type: 'set_filter', filter: f }]);
+    return `Applied ${f} color filter.`;
+  }
   if (lower.includes('zoom') || lower.includes('জুম')) {
     const m = lower.match(/(\d+(\.\d+)?)\s*x/);
     const scale = m ? parseFloat(m[1]) : 1.15;
@@ -686,6 +1041,9 @@ async function runChatCommand(prompt) {
   const apiKey = localStorage.getItem(PROXY_KEY_KEY) || '';
   const model = localStorage.getItem(PROXY_MODEL_KEY) || '';
 
+  const vm = state.mediaPool.find((m) => m.type === 'video');
+  const frames = vm?.sampleFrames || [];
+
   try {
     const resp = await fetch('/api/ai/edit-command', {
       method: 'POST',
@@ -696,8 +1054,10 @@ async function runChatCommand(prompt) {
           aspect: state.aspect,
           duration: state.totalDuration,
           current_time: Number(state.currentTime.toFixed(2)),
-          clip_count: state.clips.length,
+          clips: state.clips.map((c) => ({ id: c.id, track: c.track, start: c.start, duration: c.duration, label: c.label, anim: c.anim, filter: c.filter })),
+          footage_analysis: vm ? { blurry: vm.blurrySegments?.length || 0, shaky: vm.shakySegments?.length || 0, silent_gaps: vm.silentSegments?.length || 0 } : null,
         },
+        frames,
         proxy_url: proxyUrl || null,
         api_key: apiKey || null,
         model: model || null,
