@@ -113,10 +113,85 @@ body {
   background: #115e59;
 }
 
-.btn-outline {
+.btn-outline:hover {
+  background: #232832;
+}
+
+.btn-voice {
+  background: #1e293b;
+  color: #f8fafc;
+  border: 1px solid rgba(20, 184, 166, 0.45);
+}
+
+.btn-voice.listening,
+.btn-voice-sm.listening {
+  background: #991b1b;
+  border-color: #ef4444;
+  color: #ffffff;
+  animation: pulse-mic 1.2s infinite;
+}
+
+.btn-voice-sm {
   background: var(--panel-alt);
   color: var(--ink);
-  border-color: var(--border);
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+}
+
+.voice-lang {
+  background: var(--panel-alt);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 6px;
+  font-size: 11px;
+}
+
+.voice-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: rgba(15, 118, 110, 0.18);
+  border: 1px solid var(--accent-bright);
+  border-radius: 8px;
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+
+.voice-banner.hidden {
+  display: none;
+}
+
+.voice-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ef4444;
+  animation: pulse-mic 1s infinite;
+}
+
+@keyframes pulse-mic {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+.shortcut-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 16px;
+  align-items: center;
+  font-size: 12px;
+}
+
+.kbd {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
 }
 
 .btn-outline:hover {

@@ -77,15 +77,40 @@ def service_worker() -> FileResponse:
 def get_config() -> dict[str, Any]:
     return {
         "server_proxy_ready": bool(os.getenv("AI_PROXY_URL", "").strip() and os.getenv("AI_PROXY_KEY", "").strip()),
-        "default_model": os.getenv("AI_PROXY_MODEL", "gpt-4o-mini"),
+        "default_model": os.getenv("AI_PROXY_MODEL", "ALL"),
     }
+
+
+def _extract_content_from_response(resp: httpx.Response) -> str:
+    raw = resp.text.strip()
+    if raw.startswith("data:"):
+        parts: list[str] = []
+        for line in raw.splitlines():
+            line = line.strip()
+            if not line.startswith("data:"):
+                continue
+            chunk_str = line[5:].strip()
+            if chunk_str == "[DONE]":
+                continue
+            try:
+                chunk = json.loads(chunk_str)
+                delta = chunk.get("choices", [{}])[0].get("delta", {})
+                if "content" in delta and delta["content"]:
+                    parts.append(delta["content"])
+                elif "message" in chunk.get("choices", [{}])[0]:
+                    parts.append(chunk["choices"][0]["message"].get("content", ""))
+            except Exception:
+                continue
+        return "".join(parts).strip()
+    data = resp.json()
+    return data["choices"][0]["message"]["content"].strip()
 
 
 @app.post("/api/ai/edit-command")
 async def ai_edit_command(req: AiCommandRequest) -> dict[str, Any]:
     proxy_url = (req.proxy_url or os.getenv("AI_PROXY_URL", "")).strip().rstrip("/")
     api_key = (req.api_key or os.getenv("AI_PROXY_KEY", "")).strip()
-    model = (req.model or os.getenv("AI_PROXY_MODEL", "gpt-4o-mini")).strip()
+    model = (req.model or os.getenv("AI_PROXY_MODEL", "ALL")).strip()
 
     if not proxy_url:
         proxy_url = "https://api.openai.com/v1"
@@ -107,6 +132,7 @@ async def ai_edit_command(req: AiCommandRequest) -> dict[str, Any]:
     )
     payload = {
         "model": model,
+        "stream": False,
         "response_format": {"type": "json_object"},
         "temperature": 0.2,
         "messages": [
@@ -125,8 +151,7 @@ async def ai_edit_command(req: AiCommandRequest) -> dict[str, Any]:
                 status_code=502,
                 detail=f"AI Proxy error ({resp.status_code}): {resp.text[:250]}",
             )
-        data = resp.json()
-        content = data["choices"][0]["message"]["content"].strip()
+        content = _extract_content_from_response(resp)
         if content.startswith("```"):
             lines = content.splitlines()
             if len(lines) >= 3:

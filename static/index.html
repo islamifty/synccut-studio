@@ -31,6 +31,7 @@
 
       <div class="topbar-actions">
         <button type="button" id="btn-sample" class="btn btn-ghost">Load sample</button>
+        <button type="button" id="btn-shortcuts" class="btn btn-ghost" title="Keyboard shortcuts (?)">Shortcuts (?)</button>
         <button type="button" id="btn-proxy" class="btn btn-outline">AI Proxy</button>
         <button type="button" id="btn-export-xml" class="btn btn-outline">Export XML</button>
         <button type="button" id="btn-export-1080" class="btn btn-primary">Export 1080p</button>
@@ -75,16 +76,27 @@
           </div>
         </div>
 
+        <div id="voice-banner" class="voice-banner hidden">
+          <span class="voice-dot"></span>
+          <span id="voice-transcript" class="voice-transcript">Listening... speak your edit command</span>
+        </div>
+
         <div class="transport-bar">
           <div class="row-gap">
-            <button type="button" id="btn-play" class="btn btn-primary">Play</button>
-            <button type="button" id="btn-split" class="btn btn-outline">Split (S)</button>
-            <button type="button" id="btn-delete-clip" class="btn btn-outline">Delete</button>
+            <button type="button" id="btn-play" class="btn btn-primary" title="Space or K">Play (Space)</button>
+            <button type="button" id="btn-split" class="btn btn-outline" title="S, C, or Ctrl+B">Split (S)</button>
+            <button type="button" id="btn-delete-clip" class="btn btn-outline" title="Delete or Backspace">Delete</button>
+            <button type="button" id="btn-mute" class="btn btn-ghost" title="M">Mute (M)</button>
           </div>
           <div id="timecode-display" class="timecode">00:00.0 / 00:12.0</div>
           <div class="row-gap">
-            <button type="button" id="btn-add-caption" class="btn btn-outline">+ Caption</button>
-            <button type="button" id="btn-undo" class="btn btn-ghost">Undo</button>
+            <button type="button" id="btn-voice" class="btn btn-voice" title="Speak to edit (V)">Voice Edit (V)</button>
+            <select id="voice-lang" class="voice-lang" title="Voice language">
+              <option value="en-US">EN</option>
+              <option value="bn-BD">BN</option>
+            </select>
+            <button type="button" id="btn-add-caption" class="btn btn-outline" title="T">+ Caption (T)</button>
+            <button type="button" id="btn-undo" class="btn btn-ghost" title="Ctrl+Z">Undo</button>
           </div>
         </div>
       </section>
@@ -111,7 +123,8 @@
           </div>
 
           <form id="chat-form" class="chat-form">
-            <input id="chat-input" type="text" placeholder="Type edit command..." autocomplete="off" />
+            <button type="button" id="btn-chat-voice" class="btn btn-voice-sm" title="Speak edit command (V)">Mic</button>
+            <input id="chat-input" type="text" placeholder="Type or speak edit command..." autocomplete="off" />
             <button type="submit" class="btn btn-primary">Run</button>
           </form>
         </div>
@@ -200,6 +213,28 @@
       <div class="row-gap">
         <button type="button" id="btn-save-proxy" class="btn btn-primary">Save settings</button>
         <button type="button" id="btn-clear-proxy" class="btn btn-outline">Clear</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- KEYBOARD SHORTCUTS MODAL -->
+  <div id="shortcuts-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>Keyboard Shortcuts</h3>
+        <button type="button" id="btn-close-shortcuts" class="btn btn-ghost">Close</button>
+      </div>
+      <div class="shortcut-grid">
+        <div><span class="kbd">Space</span> / <span class="kbd">K</span></div><div>Play / Pause</div>
+        <div><span class="kbd">J</span> / <span class="kbd">←</span></div><div>Seek back 1s (Shift: 5s)</div>
+        <div><span class="kbd">L</span> / <span class="kbd">→</span></div><div>Seek forward 1s (Shift: 5s)</div>
+        <div><span class="kbd">S</span> / <span class="kbd">C</span> / <span class="kbd">Ctrl+B</span></div><div>Split clip at playhead</div>
+        <div><span class="kbd">V</span></div><div>Toggle Voice-to-Edit mic</div>
+        <div><span class="kbd">T</span></div><div>Add caption at playhead</div>
+        <div><span class="kbd">M</span></div><div>Mute / Unmute audio</div>
+        <div><span class="kbd">Del</span> / <span class="kbd">Backspace</span></div><div>Delete selected clip</div>
+        <div><span class="kbd">Ctrl+Z</span></div><div>Undo last action</div>
+        <div><span class="kbd">?</span></div><div>Open / close this guide</div>
       </div>
     </div>
   </div>

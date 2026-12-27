@@ -8,6 +8,8 @@ const state = {
   currentTime: 0,
   totalDuration: 12,
   playing: false,
+  muted: false,
+  playbackRate: 1,
   rafId: null,
   lastTick: 0,
   selectedId: null,
@@ -172,9 +174,12 @@ function drawFrame(targetCtx = ctx, targetW = canvas.width, targetH = canvas.hei
     if (media && media.element && media.element.readyState >= 2) {
       const vid = media.element;
       const desiredTime = vClip.sourceOffset + (t - vClip.start);
-      if (Math.abs(vid.currentTime - desiredTime) > 0.15) {
+      const drift = Math.abs(vid.currentTime - desiredTime);
+      if ((!state.playing && drift > 0.08) || drift > 0.45) {
         vid.currentTime = desiredTime;
       }
+      vid.muted = state.muted;
+      vid.playbackRate = state.playbackRate || 1;
       drawCoverImage(targetCtx, vid, targetW, targetH, scale);
     } else {
       // Synthetic sample clip backdrop
@@ -253,7 +258,7 @@ function drawCoverImage(c, el, w, h, scale = 1) {
 // --- PLAYBACK LOOP ---
 function togglePlay() {
   state.playing = !state.playing;
-  $('btn-play').textContent = state.playing ? 'Pause' : 'Play';
+  $('btn-play').textContent = state.playing ? 'Pause (Space)' : 'Play (Space)';
   if (state.playing) {
     state.lastTick = performance.now();
     syncMediaPlayback(true);
@@ -264,9 +269,28 @@ function togglePlay() {
   }
 }
 
+function toggleMute() {
+  state.muted = !state.muted;
+  state.mediaPool.forEach((m) => {
+    if (m.type === 'video' || m.type === 'audio') {
+      m.element.muted = state.muted;
+    }
+  });
+  $('btn-mute').textContent = state.muted ? 'Unmute (M)' : 'Mute (M)';
+  $('status-msg').textContent = state.muted ? 'Audio muted.' : 'Audio unmuted.';
+}
+
+function seekBy(deltaSec) {
+  state.currentTime = Math.max(0, Math.min(state.totalDuration, state.currentTime + deltaSec));
+  updatePlayhead();
+  drawFrame();
+}
+
 function syncMediaPlayback(shouldPlay) {
   state.mediaPool.forEach((m) => {
     if (m.type === 'video' || m.type === 'audio') {
+      m.element.muted = state.muted;
+      m.element.playbackRate = state.playbackRate || 1;
       if (shouldPlay) m.element.play().catch(() => {});
       else m.element.pause();
     }
@@ -275,7 +299,7 @@ function syncMediaPlayback(shouldPlay) {
 
 function tick(now) {
   if (!state.playing) return;
-  const dt = (now - state.lastTick) / 1000;
+  const dt = ((now - state.lastTick) / 1000) * (state.playbackRate || 1);
   state.lastTick = now;
   state.currentTime += dt;
   if (state.currentTime >= state.totalDuration) {
@@ -332,23 +356,60 @@ function renderTimeline() {
   });
 
   document.querySelectorAll('.clip-block').forEach((el) => {
-    el.addEventListener('click', (e) => {
+    el.addEventListener('mousedown', (e) => {
       e.stopPropagation();
-      state.selectedId = el.dataset.clipId;
-      renderTimeline();
-      renderInspector();
+      const clipId = el.dataset.clipId;
+      state.selectedId = clipId;
+      const clip = state.clips.find((c) => c.id === clipId);
+      if (!clip) return;
+      const startX = e.clientX;
+      const origStart = clip.start;
+      let moved = false;
+
+      const onMove = (mv) => {
+        const dx = mv.clientX - startX;
+        if (Math.abs(dx) > 3) {
+          if (!moved) pushHistory();
+          moved = true;
+          clip.start = Math.max(0, Math.round((origStart + dx / PX_PER_SEC) * 10) / 10);
+          el.style.left = `${clip.start * PX_PER_SEC}px`;
+          drawFrame();
+        }
+      };
+
+      const onUp = () => {
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+        if (moved) recomputeDuration();
+        renderTimeline();
+        renderInspector();
+      };
+
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
     });
   });
 
   updatePlayhead();
 }
 
-$('time-ruler').addEventListener('click', (e) => {
+function scrubFromEvent(e) {
   const rect = $('time-ruler').getBoundingClientRect();
   const x = Math.max(0, e.clientX - rect.left);
   state.currentTime = Math.min(state.totalDuration, x / PX_PER_SEC);
   updatePlayhead();
   drawFrame();
+}
+
+$('time-ruler').addEventListener('mousedown', (e) => {
+  scrubFromEvent(e);
+  const onMove = (mv) => scrubFromEvent(mv);
+  const onUp = () => {
+    window.removeEventListener('mousemove', onMove);
+    window.removeEventListener('mouseup', onUp);
+  };
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
 });
 
 // --- INSPECTOR ---
@@ -405,25 +466,26 @@ function splitAtTime(t) {
   return true;
 }
 
-$('btn-split').addEventListener('click', () => splitAtTime(state.currentTime));
-$('btn-delete-clip').addEventListener('click', () => {
-  if (!state.selectedId) return;
+function deleteSelectedClip() {
+  if (!state.selectedId) return false;
   pushHistory();
   state.clips = state.clips.filter((c) => c.id !== state.selectedId);
   state.selectedId = null;
+  recomputeDuration();
   renderTimeline();
   renderInspector();
   drawFrame();
-});
+  return true;
+}
 
-$('btn-add-caption').addEventListener('click', () => {
+function addCaptionAtPlayhead(text = 'New caption text') {
   pushHistory();
   state.clips.push({
     id: `c_${Date.now()}`,
     track: 'caption',
     start: state.currentTime,
     duration: 2.5,
-    label: 'New caption text',
+    label: text,
     color: '#facc15',
     fontSize: 48,
     scale: 1,
@@ -431,9 +493,13 @@ $('btn-add-caption').addEventListener('click', () => {
   recomputeDuration();
   renderTimeline();
   drawFrame();
-});
+}
 
+$('btn-split').addEventListener('click', () => splitAtTime(state.currentTime));
+$('btn-delete-clip').addEventListener('click', deleteSelectedClip);
+$('btn-add-caption').addEventListener('click', () => addCaptionAtPlayhead());
 $('btn-play').addEventListener('click', togglePlay);
+$('btn-mute').addEventListener('click', toggleMute);
 $('btn-undo').addEventListener('click', undo);
 
 // --- PRESETS ---
@@ -525,6 +591,8 @@ function applyAiActions(actions) {
       });
     } else if (act.type === 'split_at') {
       splitAtTime(Number(act.time) || state.currentTime);
+    } else if (act.type === 'set_speed') {
+      state.playbackRate = Math.max(0.25, Math.min(3, Number(act.speed) || 1));
     } else if (act.type === 'add_broll_card') {
       state.clips.push({
         id: `c_${Date.now()}_${Math.random()}`,
@@ -541,34 +609,79 @@ function applyAiActions(actions) {
 }
 
 function tryLocalCommand(prompt) {
-  const lower = prompt.toLowerCase();
-  if (lower.includes('16:9')) {
+  const lower = prompt.toLowerCase().trim();
+  if (lower === 'play' || lower === 'start' || lower.includes('play video') || lower.includes('চালাও')) {
+    if (!state.playing) togglePlay();
+    return 'Playing timeline.';
+  }
+  if (lower === 'pause' || lower === 'stop' || lower.includes('থামাও')) {
+    if (state.playing) togglePlay();
+    return 'Paused timeline.';
+  }
+  if (lower === 'undo' || lower.includes('আগের') || lower.includes('বাতিল')) {
+    undo();
+    return 'Undid last action.';
+  }
+  if (lower.includes('mute') || lower.includes('মিউট')) {
+    toggleMute();
+    return state.muted ? 'Muted audio.' : 'Unmuted audio.';
+  }
+  if (lower.includes('delete') || lower.includes('remove') || lower.includes('কাটো ডিলিট') || lower.includes('মুছো')) {
+    return deleteSelectedClip() ? 'Deleted selected clip.' : 'Select a clip first to delete.';
+  }
+  if (lower.includes('16:9') || lower.includes('youtube')) {
     applyAiActions([{ type: 'set_aspect', ratio: '16:9' }]);
     return 'Switched canvas to 16:9 YouTube format.';
   }
-  if (lower.includes('9:16')) {
+  if (lower.includes('9:16') || lower.includes('reel') || lower.includes('short')) {
     applyAiActions([{ type: 'set_aspect', ratio: '9:16' }]);
     return 'Switched canvas to 9:16 Reels format.';
   }
-  if (lower.includes('yellow') || lower.includes('bold')) {
+  if (lower.includes('1:1') || lower.includes('square')) {
+    applyAiActions([{ type: 'set_aspect', ratio: '1:1' }]);
+    return 'Switched canvas to 1:1 Square format.';
+  }
+  if (lower.includes('yellow') || lower.includes('হলুদ') || lower.includes('bold')) {
     applyAiActions([{ type: 'style_captions', color: '#facc15', fontSize: 54, uppercase: true }]);
     return 'Updated all captions to bold yellow.';
   }
-  if (lower.includes('zoom')) {
-    applyAiActions([{ type: 'add_zoom', scale: 1.15 }]);
-    return 'Applied 1.15x retention zoom to video track.';
+  if (lower.includes('white') || lower.includes('সাদা')) {
+    applyAiActions([{ type: 'style_captions', color: '#ffffff', fontSize: 44, uppercase: false }]);
+    return 'Updated captions to clean white.';
   }
-  if (lower.includes('split')) {
+  if (lower.includes('zoom') || lower.includes('জুম')) {
+    const m = lower.match(/(\d+(\.\d+)?)\s*x/);
+    const scale = m ? parseFloat(m[1]) : 1.15;
+    applyAiActions([{ type: 'add_zoom', scale }]);
+    return `Applied ${scale}x retention zoom.`;
+  }
+  if (lower.includes('b-roll') || lower.includes('broll') || lower.includes('বি-রোল')) {
+    applyAiActions([{ type: 'add_broll_card', start: state.currentTime, duration: 3, label: 'B-Roll: Highlight' }]);
+    return `Added B-Roll card at ${state.currentTime.toFixed(1)}s.`;
+  }
+  if (lower.includes('split') || lower.includes('cut') || lower.includes('স্প্লিট') || lower.includes('কাট')) {
     const m = lower.match(/(\d+(\.\d+)?)/);
     const t = m ? parseFloat(m[1]) : state.currentTime;
     const ok = splitAtTime(t);
-    return ok ? `Split video at ${t}s.` : `No clip spans ${t}s to split.`;
+    return ok ? `Split video at ${t.toFixed(1)}s.` : `No clip spans ${t.toFixed(1)}s to split.`;
+  }
+  if (lower.startsWith('caption ') || lower.startsWith('add caption ')) {
+    const txt = prompt.replace(/^(add\s+)?caption\s+/i, '').trim() || 'New caption';
+    addCaptionAtPlayhead(txt);
+    return `Added caption "${txt}" at ${state.currentTime.toFixed(1)}s.`;
   }
   return null;
 }
 
 async function runChatCommand(prompt) {
   appendChat(prompt, 'user');
+  const localReply = tryLocalCommand(prompt);
+  if (localReply) {
+    appendChat(localReply, 'bot');
+    $('status-msg').textContent = localReply;
+    return;
+  }
+
   const proxyUrl = localStorage.getItem(PROXY_URL_KEY) || '';
   const apiKey = localStorage.getItem(PROXY_KEY_KEY) || '';
   const model = localStorage.getItem(PROXY_MODEL_KEY) || '';
@@ -582,6 +695,7 @@ async function runChatCommand(prompt) {
         timeline_summary: {
           aspect: state.aspect,
           duration: state.totalDuration,
+          current_time: Number(state.currentTime.toFixed(2)),
           clip_count: state.clips.length,
         },
         proxy_url: proxyUrl || null,
@@ -592,16 +706,15 @@ async function runChatCommand(prompt) {
     if (resp.ok) {
       const data = await resp.json();
       applyAiActions(data.actions || []);
-      appendChat(data.reply || 'Updated timeline.', 'bot');
+      const reply = data.reply || 'Updated timeline.';
+      appendChat(reply, 'bot');
+      $('status-msg').textContent = reply;
       return;
     }
-  } catch {}
-
-  const localReply = tryLocalCommand(prompt);
-  if (localReply) {
-    appendChat(localReply, 'bot');
-  } else {
-    appendChat('Connect your AI Proxy URL and Key (top right) for natural language edits.', 'bot');
+    const errData = await resp.json().catch(() => ({}));
+    appendChat(errData.detail || 'AI Proxy could not process that command.', 'bot');
+  } catch {
+    appendChat('Network error reaching AI Proxy.', 'bot');
   }
 }
 
@@ -744,6 +857,119 @@ $('btn-clear-proxy').addEventListener('click', () => {
   localStorage.removeItem(PROXY_KEY_KEY);
   localStorage.removeItem(PROXY_MODEL_KEY);
   $('proxy-modal').classList.add('hidden');
+});
+
+// --- VOICE-TO-EDIT (WEB SPEECH API) ---
+const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+let recognition = null;
+let isListening = false;
+
+function setVoiceUi(active, text = 'Listening... speak your edit command') {
+  isListening = active;
+  $('btn-voice').classList.toggle('listening', active);
+  $('btn-chat-voice').classList.toggle('listening', active);
+  $('btn-voice').textContent = active ? 'Stop Mic (V)' : 'Voice Edit (V)';
+  $('voice-banner').classList.toggle('hidden', !active);
+  $('voice-transcript').textContent = text;
+}
+
+function toggleVoiceEdit() {
+  if (!SpeechRecognition) {
+    appendChat('Voice-to-Edit requires Chrome, Edge, or Brave browser.', 'bot');
+    return;
+  }
+  if (isListening && recognition) {
+    recognition.stop();
+    setVoiceUi(false);
+    return;
+  }
+  recognition = new SpeechRecognition();
+  recognition.lang = $('voice-lang').value || 'en-US';
+  recognition.continuous = true;
+  recognition.interimResults = true;
+
+  recognition.onresult = (event) => {
+    let interim = '';
+    for (let i = event.resultIndex; i < event.results.length; i += 1) {
+      const res = event.results[i];
+      const txt = res[0].transcript.trim();
+      if (res.isFinal && txt) {
+        $('voice-transcript').textContent = `Executed: "${txt}"`;
+        runChatCommand(txt);
+      } else {
+        interim += `${txt} `;
+      }
+    }
+    if (interim.trim()) {
+      $('voice-transcript').textContent = `Hearing: "${interim.trim()}"`;
+    }
+  };
+
+  recognition.onerror = (e) => {
+    setVoiceUi(false);
+    $('status-msg').textContent = `Voice error: ${e.error}`;
+  };
+
+  recognition.onend = () => {
+    if (isListening) setVoiceUi(false);
+  };
+
+  recognition.start();
+  setVoiceUi(true);
+}
+
+$('btn-voice').addEventListener('click', toggleVoiceEdit);
+$('btn-chat-voice').addEventListener('click', toggleVoiceEdit);
+
+// --- KEYBOARD SHORTCUTS ---
+$('btn-shortcuts').addEventListener('click', () => $('shortcuts-modal').classList.remove('hidden'));
+$('btn-close-shortcuts').addEventListener('click', () => $('shortcuts-modal').classList.add('hidden'));
+
+document.addEventListener('keydown', (e) => {
+  const tag = (e.target && e.target.tagName) || '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+    if (e.key === 'Escape') e.target.blur();
+    return;
+  }
+
+  const key = e.key.toLowerCase();
+  if (e.code === 'Space' || key === 'k') {
+    e.preventDefault();
+    togglePlay();
+  } else if (key === 'j' || e.key === 'ArrowLeft') {
+    e.preventDefault();
+    seekBy(e.shiftKey ? -5 : -1);
+  } else if (key === 'l' || e.key === 'ArrowRight') {
+    e.preventDefault();
+    seekBy(e.shiftKey ? 5 : 1);
+  } else if ((e.ctrlKey || e.metaKey) && key === 'b') {
+    e.preventDefault();
+    splitAtTime(state.currentTime);
+  } else if (!e.ctrlKey && !e.metaKey && (key === 's' || key === 'c')) {
+    e.preventDefault();
+    splitAtTime(state.currentTime);
+  } else if (e.key === 'Delete' || e.key === 'Backspace') {
+    e.preventDefault();
+    deleteSelectedClip();
+  } else if ((e.ctrlKey || e.metaKey) && key === 'z') {
+    e.preventDefault();
+    undo();
+  } else if (key === 't') {
+    e.preventDefault();
+    addCaptionAtPlayhead();
+  } else if (key === 'v') {
+    e.preventDefault();
+    toggleVoiceEdit();
+  } else if (key === 'm') {
+    e.preventDefault();
+    toggleMute();
+  } else if (e.key === '?') {
+    e.preventDefault();
+    $('shortcuts-modal').classList.toggle('hidden');
+  } else if (e.key === 'Escape') {
+    $('shortcuts-modal').classList.add('hidden');
+    $('proxy-modal').classList.add('hidden');
+  }
 });
 
 // Init
