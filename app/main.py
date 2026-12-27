@@ -17,6 +17,16 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
 
 app = FastAPI(title="SyncCut Studio", version="1.0.0")
+
+
+@app.middleware("http")
+async def no_stale_static_cache(request, call_next):
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache, must-revalidate"
+    return response
+
+
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 SYSTEM_PROMPT = """You are the SyncCut Studio AI video editor assistant.

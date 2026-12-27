@@ -1,5 +1,5 @@
-const CACHE_NAME = 'synccut-studio-v1';
-const ASSETS = ['/', '/static/styles.css', '/static/app.js', '/static/manifest.webmanifest'];
+const CACHE_NAME = 'synccut-studio-v2';
+const ASSETS = ['/', '/static/styles.css?v=2', '/static/app.js?v=2', '/static/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
