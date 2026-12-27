@@ -117,13 +117,20 @@ async def ai_edit_command(req: AiCommandRequest) -> dict[str, Any]:
 
     async with httpx.AsyncClient(timeout=40.0) as client:
         resp = await client.post(endpoint, headers=headers, json=payload)
+        if resp.status_code == 400 and "response_format" in payload:
+            fallback_payload = {k: v for k, v in payload.items() if k != "response_format"}
+            resp = await client.post(endpoint, headers=headers, json=fallback_payload)
         if resp.status_code >= 400:
             raise HTTPException(
                 status_code=502,
                 detail=f"AI Proxy error ({resp.status_code}): {resp.text[:250]}",
             )
         data = resp.json()
-        content = data["choices"][0]["message"]["content"]
+        content = data["choices"][0]["message"]["content"].strip()
+        if content.startswith("```"):
+            lines = content.splitlines()
+            if len(lines) >= 3:
+                content = "\n".join(lines[1:-1]).strip()
         try:
             return json.loads(content)
         except Exception as exc:

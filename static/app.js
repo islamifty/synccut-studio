@@ -571,7 +571,7 @@ async function runChatCommand(prompt) {
   appendChat(prompt, 'user');
   const proxyUrl = localStorage.getItem(PROXY_URL_KEY) || '';
   const apiKey = localStorage.getItem(PROXY_KEY_KEY) || '';
-  const model = localStorage.getItem(PROXY_MODEL_KEY) || 'gpt-4o-mini';
+  const model = localStorage.getItem(PROXY_MODEL_KEY) || '';
 
   try {
     const resp = await fetch('/api/ai/edit-command', {
